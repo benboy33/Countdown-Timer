@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Epic Countdown Timer 🎉</title>
+  <style>
+    body {
+      font-family: 'Comic Sans MS', cursive, sans-serif;
+      text-align: center;
+      padding: 50px;
+      background: linear-gradient(-45deg, #ff6ec4, #7873f5, #42e695, #fbc531);
+      background-size: 400% 400%;
+      animation: gradientShift 15s ease infinite;
+      color: white;
+    }
+    @keyframes gradientShift {
+      0% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+      100% { background-position: 0% 50%; }
+    }
+    h1 { font-size: 2.5em; margin-bottom: 20px; }
+    .timer {
+      font-size: 5em;
+      margin-top: 20px;
+      color: #00ffcc;
+      transition: transform 0.2s;
+    }
+    .timer.pulse { transform: scale(1.2); }
+    input, button {
+      padding: 10px;
+      margin: 5px;
+      font-size: 1em;
+      border-radius: 10px;
+      border: none;
+    }
+    button {
+      background: #333;
+      color: white;
+      cursor: pointer;
+    }
+    button:hover { background: #555; }
+    .negative {
+      color: red !important;
+      font-weight: bold;
+      animation: flash 1s infinite;
+    }
+    @keyframes flash {
+      0% { opacity: 1; }
+      50% { opacity: 0.3; }
+      100% { opacity: 1; }
+    }
+    .quote {
+      margin-top: 20px;
+      font-size: 1.2em;
+      font-style: italic;
+    }
+    canvas {
+      position: fixed;
+      top: 0;
+      left: 0;
+      pointer-events: none;
+      z-index: 999;
+    }
+    .voice-status {
+      margin-top: 20px;
+      font-size: 1em;
+      font-style: italic;
+      color: #ffeb3b;
+    }
+    .listening {
+      margin-top: 15px;
+      font-size: 1.2em;
+      font-weight: bold;
+      color: #00ffcc;
+      display: none;
+      animation: pulseGlow 1s infinite;
+    }
+    @keyframes pulseGlow {
+      0% { opacity: 0.2; }
+      50% { opacity: 1; }
+      100% { opacity: 0.2; }
+    }
+  </style>
+</head>
+<body>
+  <h1>🎯 Epic Countdown Timer 🎯</h1>
+  <input type="number" id="hours" placeholder="Hours" min="0">
+  <input type="number" id="minutes" placeholder="Minutes" min="0">
+  <input type="number" id="seconds" placeholder="Seconds" min="0">
+  <div>
+    <button onclick="startTimer()" id="startBtn">Start</button>
+    <button onclick="togglePause()" id="pauseBtn">Pause</button>
+    <button onclick="resetTimer()">Reset</button>
+    <button onclick="toggleVoice()">🎤 Voice Control</button>
+    <button onclick="toggleMute()" id="muteBtn">🔊 Mute</button>
+  </div>
+  <div class="timer" id="timer">--:--:--</div>
+  <div class="quote" id="quote"></div>
+  <div class="voice-status" id="voiceStatus">Voice control: OFF</div>
+  <div class="listening" id="listening">🎤 Listening...</div>
+  <canvas id="confettiCanvas"></canvas>
+
+  <script>
+    let interval;
+    let remaining = 0;
+    let paused = false;
+    let negative = false;
+    let negativeBeepPlayed = false;
+    let confettiLaunched = false;
+    let recognition;
+    let voiceActive = false;
+    let muted = false; // 🔇 mute flag
+
+    const quotes = [
+      "⏰ Time flies like an arrow!",
+      "💪 You got this!",
+      "😂 Procrastination’s favorite timer.",
+      "🎉 Boom! Party time!",
+      "🔥 Focus mode: activated."
+    ];
+
+    function speak(text) {
+      if (muted) return;
+      speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = "en-US";
+      speechSynthesis.speak(utterance);
+    }
+
+    function startTimer(){
+      clearInterval(interval);
+      let hrs = parseInt(document.getElementById('hours').value) || 0;
+      let mins = parseInt(document.getElementById('minutes').value) || 0;
+      let secs = parseInt(document.getElementById('seconds').value) || 0;
+      remaining = hrs*3600 + mins*60 + secs;
+      if(remaining <= 0) remaining = 120;
+      paused = false;
+      negative = false;
+      negativeBeepPlayed = false;
+      confettiLaunched = false;
+      document.getElementById('pauseBtn').innerText = 'Pause';
+      document.getElementById('timer').classList.remove('negative');
+      document.getElementById('timer').style.color = '#00ffcc';
+
+      function update(){
+        if(paused) return;
+        let timerEl = document.getElementById('timer');
+        timerEl.classList.add('pulse');
+        setTimeout(()=>timerEl.classList.remove('pulse'), 200);
+
+        if(remaining < 0){
+          let abs = Math.abs(remaining);
+          let h = Math.floor(abs/3600);
+          let m = Math.floor((abs%3600)/60);
+          let s = abs%60;
+          timerEl.innerText = `-${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+          timerEl.classList.add('negative');
+          timerEl.style.color = "red";
+          if (!negativeBeepPlayed) {
+            playBuzzer();
+            negativeBeepPlayed = true;
+          }
+          remaining--;
+          return;
+        }
+
+        // Spoken countdown alerts
+        if (remaining === 60) {
+          speak("One minute remaining");
+        } else if (remaining === 30) {
+          speak("Thirty seconds remaining");
+        } else if (remaining <= 10 && remaining > 0) {
+          speak(remaining.toString());
+        }
+
+        if(remaining === 0 && !negative){
+          playDing();
+          if (!confettiLaunched) {
+            launchConfetti();
+            confettiLaunched = true;
+          }
+          timerEl.innerText = "00:00:00";
+          negative = true;
+          speak("Time's up!");
+          return;
+        }
+
+        let h = Math.floor(remaining/3600);
+        let m = Math.floor((remaining%3600)/60);
+        let s = remaining%60;
+        timerEl.innerText = `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+        remaining--;
+      }
+      update();
+      interval = setInterval(update, 1000);
+    }
+
+    function togglePause(){
+      paused = !paused;
+      document.getElementById('pauseBtn').innerText = paused ? 'Resume' : 'Pause';
+      speak(paused ? "Timer paused" : "Resuming timer");
+    }
+
+    function resetTimer(){
+      clearInterval(interval);
+      remaining = 0;
+      paused = false;
+      negative = false;
+      negativeBeepPlayed = false;
+      confettiLaunched = false;
+      document.getElementById('timer').innerText = "--:--:--";
+      document.getElementById('pauseBtn').innerText = 'Pause';
+      document.getElementById('timer').classList.remove('negative');
+      document.getElementById('timer').style.color = '#00ffcc';
+      document.getElementById('quote').innerText = quotes[Math.floor(Math.random()*quotes.length)];
+      speak("Timer reset");
+    }
+
+    function playDing(){
+      if (muted) return;
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = 880;
+      gain.gain.setValueAtTime(0.2, ctx.currentTime);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.5);
+    }
+
+    function playBuzzer(){
+      if (muted) return;
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "square";
+      osc.frequency.value = 220;
+      gain.gain.setValueAtTime(0.3, ctx.currentTime);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 1);
+    }
+
+    function launchConfetti(){
+      const canvas = document.getElementById("confettiCanvas");
+      const ctx = canvas.getContext("2d");
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+
+      let confetti = [];
+      for (let i = 0; i < 150; i++) {
+        confetti.push({
+          x: Math.random() * canvas.width,
+          y: Math.random() * canvas.height - canvas.height,
+          r: Math.random() * 6 + 4,
+          d: Math.random() * 0.5 + 0.5,
+          color: `hsl(${Math.random()*360}, 100%, 50%)`,
+          tilt: Math.random() * 10 - 10
+        });
+      }
+
+      function drawConfetti() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        confetti.forEach((c) => {
+          ctx.beginPath();
+          ctx.fillStyle = c.color;
+          ctx.ellipse(c.x, c.y, c.r, c.r/2, c.tilt, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        updateConfetti();
+      }
+
+      function updateConfetti() {
+        confetti.forEach((c) => {
+          c.y += c.d * 4;
+          if (c.y > canvas.height) {
+            c.y = -10;
+            c.x = Math.random() * canvas.width;
+          }
+        });
+      }
+
+      let duration = 5 * 1000;
+      let end = Date.now() + duration;
+      (function frame() {
+        drawConfetti();
+        if (Date.now() < end) {
+          requestAnimationFrame(frame);
+        } else {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+      })();
+    }
+
+    function toggleVoice(){
+      if (!('webkitSpeechRecognition' in window || 'SpeechRecognition' in window)) {
+        alert("Voice control only works in Google Chrome.");
+        return;
+      }
+
+      if (!recognition) {
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        recognition = new SpeechRecognition();
+        recognition.continuous = true;
+        recognition.interimResults = false;
+        recognition.lang = "en-US";
+
+        recognition.onresult = (event) => {
+          const transcript = event.results[event.results.length - 1][0].transcript.trim().toLowerCase();
+          console.log("Voice heard:", transcript);
+          handleVoice(transcript);
+        };
+
+        recognition.onend = () => {
+          if (voiceActive) recognition.start();
+        };
+      }
+
+      if (voiceActive) {
+        recognition.stop();
+        voiceActive = false;
+        document.getElementById("voiceStatus").innerText = "Voice control: OFF";
+        document.getElementById("listening").style.display = "none";
+        speak("Voice control deactivated");
+      } else {
+        recognition.start();
+        voiceActive = true;
+        document.getElementById("voiceStatus").innerText = "🎤 Voice control: ON (say start, pause, reset, set timer ...)";
+        document.getElementById("listening").style.display = "block";
+        speak("Voice control activated");
+      }
+    }
+
+    function handleVoice(transcript){
+      let cmd = transcript.toLowerCase();
+
+      if (/start|begin|go/.test(cmd)) {
+        speak("Starting timer");
+        startTimer();
+      }
+      else if (/pause|stop|hold/.test(cmd)) {
+        if (!paused) togglePause();
+      }
+      else if (/resume|continue/.test(cmd)) {
+        if (paused) togglePause();
+      }
+      else if (/reset|clear|restart|cancel/.test(cmd)) {
+        resetTimer();
+      }
+      else if (/set|create|make|remind me in|countdown/.test(cmd)) {
+        parseSetCommand(cmd);
+      }
+      else if (/how much time|time left|remaining/.test(cmd)) {
+        reportRemainingTime();
+      }
+    }
+
+    function parseSetCommand(cmd){
+      let hrs = 0, mins = 0, secs = 0;
+
+      let hrMatch = cmd.match(/(\d+)\s*(hour|hr|hrs|h)/);
+      if (hrMatch) hrs = parseInt(hrMatch[1]);
+
+      let minMatch = cmd.match(/(\d+)\s*(minute|min|mins|m)/);
+      if (minMatch) mins = parseInt(minMatch[1]);
+
+      let secMatch = cmd.match(/(\d+)\s*(second|sec|secs|s)/);
+      if (secMatch) secs = parseInt(secMatch[1]);
+
+      let comboMatch = cmd.match(/(\d+)\s*minutes?\s*(\d+)?\s*seconds?/);
+      if (comboMatch) {
+        mins = parseInt(comboMatch[1]);
+        if (comboMatch[2]) secs = parseInt(comboMatch[2]);
+      }
+
+      if (!hrMatch && !minMatch && !secMatch) {
+        let simpleMatch = cmd.match(/(\d+)/);
+        if (simpleMatch) mins = parseInt(simpleMatch[1]); 
+      }
+
+      document.getElementById("hours").value = hrs;
+      document.getElementById("minutes").value = mins;
+      document.getElementById("seconds").value = secs;
+
+      document.getElementById("voiceStatus").innerText = 
+        `Voice set: ${hrs}h ${mins}m ${secs}s — Starting now ⏱️`;
+      speak(`Setting a timer for ${hrs} hours ${mins} minutes ${secs} seconds`);
+      startTimer();
+    }
+
+    function reportRemainingTime(){
+      let abs = Math.max(0, remaining);
+      let h = Math.floor(abs/3600);
+      let m = Math.floor((abs%3600)/60);
+      let s = abs%60;
+      let msg = `You have ${h} hours, ${m} minutes and ${s} seconds left.`;
+      speak(msg);
+    }
+
+    function toggleMute(){
+      muted = !muted;
+      document.getElementById("muteBtn").innerText = muted ? "🔇 Unmute" : "🔊 Mute";
+    }
+  </script>
+</body>
+</html>
